@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Memory Lane Mixer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #fdfbf7; /* warm off-white */
+            background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
+            background-size: 20px 20px;
+            touch-action: none; /* Prevent scroll while drawing */
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        .font-script {
+            font-family: 'Caveat', cursive;
+        }
+
+        /* --- STREAMING_CHUNK: Layout & Card Styling --- */
+        
+        /* Game Board Container */
+        .game-board {
+            position: relative;
+            flex: 1;
+            display: flex;
+            width: 100%;
+            max-w: 64rem;
+            margin: 0 auto;
+            padding: 1rem;
+            gap: 2rem;
+            z-index: 10;
+        }
+
+        /* Cards */
+        .q-card {
+            background-color: white;
+            border: 2px solid #cbd5e1;
+            border-radius: 12px;
+            padding: 1rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            position: relative;
+            z-index: 20;
+            user-select: none;
+            transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+            display: flex;
+            align-items: center;
+            min-height: 80px;
+        }
+
+        .q-card.direct-card {
+            border-left: 6px solid #f59e0b; /* amber-500 */
+        }
+
+        .q-card.indirect-card {
+            border-right: 6px solid #3b82f6; /* blue-500 */
+        }
+
+        .q-card.active {
+            transform: scale(1.05);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.15);
+            border-color: #8b5cf6; /* indigo-500 */
+            z-index: 30;
+        }
+
+        .q-card.matched {
+            opacity: 0.6;
+            pointer-events: none;
+            border-color: #10b981; /* emerald-500 */
+            background-color: #f0fdf4; /* emerald-50 */
+        }
+
+        /* Connection Nodes */
+        .node {
+            position: absolute;
+            width: 24px;
+            height: 24px;
+            background-color: #e2e8f0;
+            border-radius: 50%;
+            top: 50%;
+            transform: translateY(-50%);
+            border: 4px solid white;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.15);
+            transition: background-color 0.2s, transform 0.2s;
+            z-index: 25;
+        }
+
+        .direct-card .node { right: -12px; }
+        .indirect-card .node { left: -12px; }
+
+        .q-card.active .node {
+            background-color: #8b5cf6;
+            transform: translateY(-50%) scale(1.3);
+        }
+
+        .q-card.matched .node {
+            background-color: #10b981;
+        }
+
+        /* --- STREAMING_CHUNK: Canvas & Animations --- */
+        
+        #connection-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 15;
+            pointer-events: none;
+        }
+
+        /* Error Shake */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20% { transform: translateX(-5px) rotate(-2deg); }
+            40% { transform: translateX(5px) rotate(2deg); }
+            60% { transform: translateX(-5px) rotate(-2deg); }
+            80% { transform: translateX(5px) rotate(2deg); }
+        }
+        .shake-error {
+            animation: shake 0.4s ease-in-out;
+            border-color: #ef4444 !important;
+        }
+
+        /* Compression View Transition */
+        .fade-out {
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.6s ease-out;
+        }
+
+        .fade-in {
+            opacity: 1 !important;
+            pointer-events: auto !important;
+            transform: translateY(0) !important;
+        }
+
+        #narrative-view {
+            position: absolute;
+            inset: 0;
+            z-index: 40;
+            background-color: #fdfbf7;
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(20px);
+            transition: all 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            overflow-y: auto;
+        }
+
+        .dialogue-entry {
+            opacity: 0;
+            transform: translateY(10px);
+            animation: slideUp 0.5s forwards ease-out;
+        }
+
+        @keyframes slideUp {
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+    </style>
+</head>
+<body class="p-2 sm:p-4 gap-4">
+
+    <!-- Header -->
+    <header class="bg-white/80 backdrop-blur-md rounded-2xl p-4 flex justify-between items-center shadow-sm shrink-0 border border-slate-200 relative z-50">
+        <div class="flex items-center gap-2 text-amber-600">
+            <svg class="w-6 h-6 sm:w-7 sm:h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            <h1 class="font-bold text-lg sm:text-xl tracking-tight">Memory Lane Mixer</h1>
+        </div>
+        <div class="bg-amber-50 text-amber-700 px-3 py-1 rounded-full text-sm font-bold border border-amber-200" id="progress-tracker">
+            0 / 5 Matches
+        </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 w-full max-w-5xl mx-auto relative rounded-3xl bg-white border border-slate-200 shadow-xl overflow-hidden flex flex-col">
+        
+        <div class="bg-slate-50 border-b border-slate-200 p-3 shrink-0 flex justify-center text-center">
+            <p class="text-xs sm:text-sm font-bold text-slate-500 uppercase tracking-widest">Connect the direct question to its indirect form</p>
+        </div>
+
+        <!-- The Interactive Matching Board -->
+        <div id="game-board" class="game-board">
+            <canvas id="connection-canvas"></canvas>
+            
+            <!-- Left Column: Direct Questions -->
+            <div id="col-direct" class="flex-1 flex flex-col justify-around gap-4 z-20 pointer-events-auto">
+                <!-- Cards injected via JS -->
+            </div>
+
+            <!-- Right Column: Indirect Questions -->
+            <div id="col-indirect" class="flex-1 flex flex-col justify-around gap-4 z-20 pointer-events-auto">
+                <!-- Cards injected via JS -->
+            </div>
+        </div>
+
+        <!-- The Compressed Narrative View (Hidden initially) -->
+        <div id="narrative-view" class="p-6 sm:p-10 flex flex-col gap-6">
+            <div class="text-center mb-6">
+                <div class="w-16 h-16 bg-emerald-100 text-emerald-500 rounded-full flex items-center justify-center mx-auto mb-4 text-3xl shadow-inner">✓</div>
+                <h2 class="text-2xl sm:text-3xl font-bold text-slate-800 font-script">Interview Memories</h2>
+                <p class="text-slate-500 text-sm mt-2">All questions successfully converted to indirect phrasing.</p>
+            </div>
+            
+            <div id="dialogue-container" class="max-w-2xl mx-auto w-full flex flex-col gap-6 pb-20">
+                <!-- Dialogue entries injected via JS -->
+            </div>
+
+            <div class="fixed bottom-6 left-0 right-0 px-6 flex justify-center">
+                <button onclick="location.reload()" class="bg-amber-500 hover:bg-amber-400 text-white font-bold py-4 px-10 rounded-full shadow-[0_6px_0_#d97706] text-lg transition-all active:translate-y-1 active:shadow-none tracking-wide">
+                    Mix Another Memory
+                </button>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- --- STREAMING_CHUNK: Game Data & Audio Setup --- -->
+    <script>
+        // Game Data based on the provided workbook exercises
+        const memoryData = [
+            { 
+                id: 1, 
+                direct: "Did you get good grades in high school?", 
+                indirect: "Can you tell me if you got good grades in high school?" 
+            },
+            { 
+                id: 2, 
+                direct: "Did you have a chaperone on your dates?", 
+                indirect: "I'd like to know whether you had a chaperone on your dates." 
+            },
+            { 
+                id: 3, 
+                direct: "Were your parents very strict with you?", 
+                indirect: "I'd like to know if your parents were very strict with you." 
+            },
+            { 
+                id: 4, 
+                direct: "Were you required to come home before 10:00 p.m.?", 
+                indirect: "Can you tell me whether you were required to come home before 10:00 p.m.?" 
+            },
+            { 
+                id: 5, 
+                direct: "Did you argue with your parents as a teenager?", 
+                indirect: "Can you tell me if you argued with your parents as a teenager?" 
+            }
+        ];
+
+        let matchedCount = 0;
+        let isDrawing = false;
+        let activeCard = null;
+        let currentMousePos = { x: 0, y: 0 };
+        const completedLines = []; // Array of {startX, startY, endX, endY, color}
+
+        // DOM Elements
+        const gameBoard = document.getElementById('game-board');
+        const canvas = document.getElementById('connection-canvas');
+        const ctx = canvas.getContext('2d');
+        const colDirect = document.getElementById('col-direct');
+        const colIndirect = document.getElementById('col-indirect');
+        const progressTracker = document.getElementById('progress-tracker');
+        const narrativeView = document.getElementById('narrative-view');
+        const dialogueContainer = document.getElementById('dialogue-container');
+
+        // Web Audio API
+        let audioCtx = null;
+
+        function initAudio() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+            }
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function playStretchSound() {
+            initAudio();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(400, audioCtx.currentTime + 0.1);
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.1, audioCtx.currentTime + 0.05);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function playSnapSound() {
+            initAudio();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(1200, audioCtx.currentTime + 0.15);
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.4, audioCtx.currentTime + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.2);
+        }
+
+        function playErrorSound() {
+            initAudio();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.2);
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.3, audioCtx.currentTime + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+            osc.start(audioCtx.currentTime);
+            osc.stop(audioCtx.currentTime + 0.2);
+        }
+
+        function playWinSound() {
+            initAudio();
+            const notes = [523.25, 659.25, 783.99, 1046.50]; 
+            notes.forEach((freq, i) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.type = 'triangle';
+                osc.frequency.value = freq;
+                const startTime = audioCtx.currentTime + (i * 0.1);
+                gain.gain.setValueAtTime(0, startTime);
+                gain.gain.linearRampToValueAtTime(0.3, startTime + 0.05);
+                gain.gain.exponentialRampToValueAtTime(0.01, startTime + 0.5);
+                osc.start(startTime);
+                osc.stop(startTime + 0.5);
+            });
+        }
+
+        // --- STREAMING_CHUNK: Rendering & Canvas Initialization ---
+
+        function initGame() {
+            resizeCanvas();
+            window.addEventListener('resize', () => {
+                resizeCanvas();
+                updateAllCompletedLines(); // Recalculate node positions on resize
+            });
+
+            renderCards();
+            setupDrawingEvents();
+        }
+
+        function resizeCanvas() {
+            canvas.width = gameBoard.clientWidth;
+            canvas.height = gameBoard.clientHeight;
+            drawLines(); 
+        }
+
+        function renderCards() {
+            colDirect.innerHTML = '';
+            colIndirect.innerHTML = '';
+
+            // Shuffle independently
+            const shuffledDirect = [...memoryData].sort(() => Math.random() - 0.5);
+            const shuffledIndirect = [...memoryData].sort(() => Math.random() - 0.5);
+
+            shuffledDirect.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'q-card direct-card';
+                card.dataset.id = item.id;
+                card.dataset.type = 'direct';
+                card.innerHTML = `
+                    <span class="text-sm font-semibold text-slate-700 w-full pr-4">${item.direct}</span>
+                    <div class="node"></div>
+                `;
+                colDirect.appendChild(card);
+            });
+
+            shuffledIndirect.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'q-card indirect-card';
+                card.dataset.id = item.id;
+                card.dataset.type = 'indirect';
+                card.innerHTML = `
+                    <div class="node"></div>
+                    <span class="text-sm font-semibold text-slate-700 w-full pl-4 font-script text-lg leading-tight text-blue-900">${item.indirect}</span>
+                `;
+                colIndirect.appendChild(card);
+            });
+        }
+
+        // --- STREAMING_CHUNK: Line Drawing & Interaction Logic ---
+
+        function setupDrawingEvents() {
+            // Unify mouse and touch coordinate extraction relative to canvas
+            const getPointerPos = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                return {
+                    x: clientX - rect.left,
+                    y: clientY - rect.top
+                };
+            };
+
+            const onPointerDown = (e) => {
+                const card = e.target.closest('.q-card');
+                if (!card || card.classList.contains('matched')) return;
+
+                e.preventDefault(); // Prevent scrolling on mobile
+                initAudio();
+                playStretchSound();
+
+                isDrawing = true;
+                activeCard = card;
+                activeCard.classList.add('active');
+                
+                currentMousePos = getPointerPos(e);
+                drawLines();
+            };
+
+            const onPointerMove = (e) => {
+                if (!isDrawing) return;
+                e.preventDefault();
+                currentMousePos = getPointerPos(e);
+                drawLines();
+            };
+
+            const onPointerUp = (e) => {
+                if (!isDrawing) return;
+                isDrawing = false;
+                activeCard.classList.remove('active');
+
+                // Determine drop target (temporarily disable canvas pointer-events just in case)
+                const clientX = e.changedTouches ? e.changedTouches[0].clientX : e.clientX;
+                const clientY = e.changedTouches ? e.changedTouches[0].clientY : e.clientY;
+                
+                canvas.style.pointerEvents = 'none';
+                const targetEl = document.elementFromPoint(clientX, clientY);
+                canvas.style.pointerEvents = 'none'; // Ensure it stays none
+                
+                const targetCard = targetEl ? targetEl.closest('.q-card') : null;
+
+                if (targetCard && targetCard !== activeCard && !targetCard.classList.contains('matched')) {
+                    checkConnection(activeCard, targetCard);
+                }
+
+                activeCard = null;
+                drawLines(); // Clear active drawing line
+            };
+
+            gameBoard.addEventListener('mousedown', onPointerDown);
+            window.addEventListener('mousemove', onPointerMove, {passive: false});
+            window.addEventListener('mouseup', onPointerUp);
+
+            gameBoard.addEventListener('touchstart', onPointerDown, {passive: false});
+            window.addEventListener('touchmove', onPointerMove, {passive: false});
+            window.addEventListener('touchend', onPointerUp);
+        }
+
+        // Calculate node center relative to canvas
+        function getNodeCenter(card) {
+            const node = card.querySelector('.node');
+            const nodeRect = node.getBoundingClientRect();
+            const canvasRect = canvas.getBoundingClientRect();
+            return {
+                x: nodeRect.left - canvasRect.left + (nodeRect.width / 2),
+                y: nodeRect.top - canvasRect.top + (nodeRect.height / 2)
+            };
+        }
+
+        function drawLines() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw all completed/locked lines
+            completedLines.forEach(line => {
+                drawBezier(line.start, line.end, line.color, 4);
+            });
+
+            // Draw active rubber-band line
+            if (isDrawing && activeCard) {
+                const startPoint = getNodeCenter(activeCard);
+                drawBezier(startPoint, currentMousePos, '#8b5cf6', 4); // indigo-500
+            }
+        }
+
+        function drawBezier(start, end, color, width) {
+            ctx.beginPath();
+            ctx.moveTo(start.x, start.y);
+            
+            // Create a smooth cubic bezier curve
+            // Control points pull horizontally from the start/end points
+            const distance = Math.abs(end.x - start.x);
+            const cpOffset = distance * 0.4; 
+            
+            // Determine direction based on start node position
+            const startIsLeft = start.x < end.x;
+            
+            const cp1x = startIsLeft ? start.x + cpOffset : start.x - cpOffset;
+            const cp2x = startIsLeft ? end.x - cpOffset : end.x + cpOffset;
+
+            ctx.bezierCurveTo(cp1x, start.y, cp2x, end.y, end.x, end.y);
+            
+            ctx.lineWidth = width;
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = color;
+            ctx.stroke();
+        }
+
+        // Updates locked lines if window is resized
+        function updateAllCompletedLines() {
+            completedLines.forEach(line => {
+                line.start = getNodeCenter(line.cardA);
+                line.end = getNodeCenter(line.cardB);
+            });
+            drawLines();
+        }
+
+        // --- STREAMING_CHUNK: Validation & Compression Sequence ---
+
+        function checkConnection(cardA, cardB) {
+            // Ensure connection is between left and right columns
+            if (cardA.dataset.type === cardB.dataset.type) {
+                triggerError(cardB);
+                return;
+            }
+
+            if (cardA.dataset.id === cardB.dataset.id) {
+                // Correct Match
+                playSnapSound();
+                
+                cardA.classList.add('matched');
+                cardB.classList.add('matched');
+
+                // Save dynamic references so they update on resize
+                completedLines.push({
+                    cardA: cardA,
+                    cardB: cardB,
+                    start: getNodeCenter(cardA),
+                    end: getNodeCenter(cardB),
+                    color: '#10b981' // emerald-500
+                });
+
+                matchedCount++;
+                progressTracker.innerText = `${matchedCount} / ${memoryData.length} Matches`;
+
+                if (matchedCount === memoryData.length) {
+                    setTimeout(triggerCompression, 800);
+                }
+            } else {
+                // Incorrect Match
+                triggerError(cardB);
+            }
+        }
+
+        function triggerError(card) {
+            playErrorSound();
+            card.classList.add('shake-error');
+            setTimeout(() => card.classList.remove('shake-error'), 400);
+        }
+
+        function triggerCompression() {
+            playWinSound();
+            
+            // Fade out the game board
+            gameBoard.classList.add('fade-out');
+            
+            // Build the narrative view elements based on the original data sequence
+            dialogueContainer.innerHTML = '';
+            
+            memoryData.forEach((item, index) => {
+                const entry = document.createElement('div');
+                entry.className = 'dialogue-entry bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col gap-3 relative overflow-hidden';
+                entry.style.animationDelay = `${index * 0.15}s`;
+                
+                entry.innerHTML = `
+                    <div class="absolute left-0 top-0 w-1 h-full bg-gradient-to-b from-amber-400 to-blue-500"></div>
+                    <div class="flex items-start gap-3">
+                        <span class="bg-amber-100 text-amber-700 text-xs font-bold px-2 py-1 rounded uppercase tracking-wider shrink-0 mt-0.5">Original</span>
+                        <p class="text-slate-600 font-medium">"${item.direct}"</p>
+                    </div>
+                    <div class="flex items-start gap-3">
+                        <span class="bg-blue-100 text-blue-700 text-xs font-bold px-2 py-1 rounded uppercase tracking-wider shrink-0 mt-0.5">Indirect</span>
+                        <p class="text-blue-900 font-script text-xl sm:text-2xl leading-tight">"${item.indirect}"</p>
+                    </div>
+                `;
+                dialogueContainer.appendChild(entry);
+            });
+
+            // Fade in narrative view
+            setTimeout(() => {
+                narrativeView.classList.add('fade-in');
+            }, 500);
+        }
+
+        // Boot
+        window.onload = initGame;
+
+    </script>
+</body>
+</html>
